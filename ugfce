@@ -1,14 +1,14 @@
 --[[
     Aquilas UI Library
-    Version: 1.2.0
+    Version: 1.3.0
     A custom, Fatality-inspired Roblox UI library.
 
     Default palette
-      Accent ....... 10, 71, 114
+      Accent ....... 9, 4, 184
       Background ... 0, 0, 0
       Text ......... 255, 255, 255
       Buttons ...... 6, 10, 68
-      Icons ........ 10, 71, 114
+      Icons ........ 9, 4, 184
 
     Mobile
       Automatically uses a 0.70 UI scale on phones and scales down further
@@ -1729,6 +1729,19 @@ local ICON_ALIASES = {
     delete = "trash-2",
     run = "play",
     stop = "pause",
+    dollar = "dollar-sign",
+    usd = "dollar-sign",
+    price = "badge-dollar-sign",
+    money = "banknote",
+    cash = "banknote",
+    coin = "coins",
+    payment = "credit-card",
+    shop = "shopping-cart",
+    bank = "landmark",
+    balance = "scale",
+    profit = "trending-up",
+    loss = "trending-down",
+    sell = "hand-coins",
 }
 
 local function isImageAsset(value)
@@ -1823,9 +1836,9 @@ local Themes = {
         ButtonHover = rgb(11, 17, 100),
         Text = rgb(255, 255, 255),
         Muted = rgb(255, 255, 255),
-        Accent = rgb(10, 71, 114),
+        Accent = rgb(9, 4, 184),
         AccentHover = rgb(17, 95, 150),
-        Icon = rgb(10, 71, 114),
+        Icon = rgb(9, 4, 184),
         Border = rgb(30, 30, 30),
         Divider = rgb(20, 20, 20),
     },
@@ -1859,13 +1872,13 @@ local Themes = {
 for _, theme in pairs(Themes) do
     theme.Border = theme.Accent
     theme.Divider = theme.Accent
-    theme.Section = rgb(17, 17, 17)
+    theme.Section = rgb(12, 12, 12)
     theme.Button = rgb(6, 10, 68)
     theme.ButtonHover = rgb(11, 17, 100)
 end
 
 local Aquilas = {
-    Version = "1.2.0",
+    Version = "1.3.0",
     Themes = Themes,
     ActiveTheme = "Aquilas",
     _windows = setmetatable({}, { __mode = "k" }),
@@ -1941,15 +1954,7 @@ function Window:_UpdateScale()
     local mobile = UserInputService.TouchEnabled
         and (not UserInputService.MouseEnabled or not UserInputService.KeyboardEnabled)
     self._isMobile = mobile
-    -- Phones hide the preview and use the original compact width so the rest
-    -- of the interface stays readable.
     local windowWidth = BASE_WIDTH
-    if mobile then
-        windowWidth = BASE_WIDTH - PREVIEW_WIDTH - PREVIEW_GAP
-    end
-    if self._previewPanel then
-        self._previewPanel.Visible = not mobile
-    end
     self._windowWidth = windowWidth
     self._root.Size = UDim2.fromOffset(windowWidth, BASE_HEIGHT)
     self._holder.Size = UDim2.fromOffset(windowWidth, BASE_HEIGHT)
@@ -2075,6 +2080,18 @@ function Window:GetPreviewSpin()
     return false
 end
 
+function Window:SetPreviewVisible(visible)
+    self._previewEnabled = visible ~= false
+    if self._previewPanel then
+        self._previewPanel.Visible = self._previewEnabled
+    end
+    return self
+end
+
+function Window:IsPreviewVisible()
+    return self._previewEnabled ~= false
+end
+
 -- Custom branding. SetLogo accepts an asset id, rbxassetid://, or image url.
 function Window:SetLogo(image)
     local source = toImageSource(image)
@@ -2092,10 +2109,10 @@ function Window:SetLogo(image)
         logo.ImageColor3 = Color3.new(1, 1, 1)
         logo.ScaleType = Enum.ScaleType.Crop
         local size = self._logoSize or 26
+        self._logoSize = size
         logo.Size = UDim2.fromOffset(size, size)
         logo.Position = UDim2.fromOffset(15, (HEADER_HEIGHT - size) / 2)
-        addCorner(logo, 6)
-        self:_Bind(addStroke(logo, self._theme.Accent, 1.5, 0.15), "Color", "Accent")
+        addCorner(logo, math.min(8, size / 4))
         if self._titleLabel then
             self._titleLabel.Position = UDim2.fromOffset(15 + size + 8, 0)
         end
@@ -2104,6 +2121,25 @@ function Window:SetLogo(image)
         end)
     end
     logo.Image = source
+    return self
+end
+
+function Window:SetLogoSize(size)
+    local value = clamp(tonumber(size) or 26, 16, 44)
+    self._logoSize = value
+    local logo = self._titleLogoImage
+    if not logo then
+        return self
+    end
+    logo.Size = UDim2.fromOffset(value, value)
+    logo.Position = UDim2.fromOffset(15, (HEADER_HEIGHT - value) / 2)
+    local corner = logo:FindFirstChildOfClass("UICorner")
+    if corner then
+        corner.CornerRadius = UDim.new(0, math.min(8, value / 4))
+    end
+    if self._titleLabel then
+        self._titleLabel.Position = UDim2.fromOffset(15 + value + 8, 0)
+    end
     return self
 end
 
@@ -2322,7 +2358,7 @@ local function buildWindow(window, options)
     window._header = header
 
     local logoSource = toImageSource(options.Logo or options.TitleLogo)
-    local logoSize = clamp(tonumber(options.LogoSize) or 26, 16, 40)
+    local logoSize = clamp(tonumber(options.LogoSize) or 26, 16, 44)
     local titleInset = 42
     local titleIcon
     if logoSource then
@@ -2337,8 +2373,7 @@ local function buildWindow(window, options)
             ScaleType = logoScale == "fit" and Enum.ScaleType.Fit or Enum.ScaleType.Crop,
             ZIndex = 12,
         }, header)
-        addCorner(titleIcon, 6)
-        window:_Bind(addStroke(titleIcon, theme.Accent, 1.5, 0.15), "Color", "Accent")
+        addCorner(titleIcon, math.min(8, logoSize / 4))
         window._titleLogoImage = titleIcon
         window._logoSize = logoSize
         titleInset = 15 + logoSize + 8
@@ -2362,11 +2397,11 @@ local function buildWindow(window, options)
         Text = string.upper(options.Title or "AQUILAS"),
         Font = Enum.Font.GothamBold,
         TextSize = 15,
-        TextColor3 = theme.Accent,
+        TextColor3 = theme.Text,
         TextXAlignment = Enum.TextXAlignment.Left,
         ZIndex = 12,
     }, header)
-    window:_Bind(title, "TextColor3", "Accent")
+    window:_Bind(title, "TextColor3", "Text")
     window:_Bind(addStroke(title, theme.Accent, 2, 0.12), "Color", "Accent")
     window._titleLabel = title
     window._titleText = string.upper(options.Title or "AQUILAS")
@@ -2569,9 +2604,12 @@ local function buildWindow(window, options)
         Size = UDim2.fromOffset(PREVIEW_WIDTH, previewHeight),
         BackgroundColor3 = theme.Section,
         BorderSizePixel = 0,
+        Visible = options.Preview ~= false,
         ZIndex = 9,
     }, body)
     addCorner(previewPanel, 5)
+    window._previewPanel = previewPanel
+    window._previewEnabled = options.Preview ~= false
     window:_Bind(previewPanel, "BackgroundColor3", "Section")
     window:_Bind(addStroke(previewPanel, theme.Accent, 1, 0.18), "Color", "Accent")
 
@@ -3005,7 +3043,7 @@ local function buildWindow(window, options)
             Name = "AquilasToggleButton",
             Size = UDim2.fromOffset(toggleSize, toggleSize),
             Position = UDim2.fromOffset(toggleX, toggleY),
-            BackgroundColor3 = options.ToggleButtonColor or theme.Button,
+            BackgroundColor3 = options.ToggleButtonColor or rgb(0, 0, 0),
             BackgroundTransparency = clamp(
                 tonumber(options.ToggleButtonTransparency) or 0.2,
                 0,
@@ -3018,10 +3056,8 @@ local function buildWindow(window, options)
             ZIndex = 999,
         }, screen)
         addCorner(toggleButton, tonumber(options.ToggleButtonCorner) or 10)
-        local toggleStroke = addStroke(toggleButton, rgb(0, 0, 0), 2.5, 0)
-        if options.ToggleButtonColor == nil then
-            window:_Bind(toggleButton, "BackgroundColor3", "Button")
-        end
+        local toggleStroke = addStroke(toggleButton, theme.Accent, 2.5, 0)
+        window:_Bind(toggleStroke, "Color", "Accent")
         window._toggleButton = toggleButton
         window._toggleButtonStroke = toggleStroke
 
