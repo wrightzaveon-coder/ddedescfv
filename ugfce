@@ -1,14 +1,15 @@
 --[[
     Aquilas UI Library
-    Version: 1.3.0
+    Version: 1.4.1
     A custom, Fatality-inspired Roblox UI library.
 
     Default palette
       Accent ....... 9, 4, 184
       Background ... 0, 0, 0
       Text ......... 255, 255, 255
-      Buttons ...... 6, 10, 68
+      Buttons ...... 0, 0, 0
       Icons ........ 9, 4, 184
+      Glow ......... 9, 4, 184
 
     Mobile
       Automatically uses a 0.70 UI scale on phones and scales down further
@@ -1872,13 +1873,13 @@ local Themes = {
 for _, theme in pairs(Themes) do
     theme.Border = theme.Accent
     theme.Divider = theme.Accent
-    theme.Section = rgb(12, 12, 12)
+    theme.Section = rgb(28, 28, 28)
     theme.Button = rgb(6, 10, 68)
     theme.ButtonHover = rgb(11, 17, 100)
 end
 
 local Aquilas = {
-    Version = "1.3.0",
+    Version = "1.4.1",
     Themes = Themes,
     ActiveTheme = "Aquilas",
     _windows = setmetatable({}, { __mode = "k" }),
@@ -2312,13 +2313,39 @@ local function buildWindow(window, options)
     window:_Bind(root, "BackgroundColor3", "Background")
     window:_Bind(addStroke(root, theme.Border, 1, 0.15), "Color", "Border")
 
+    -- Outer accent glow so the window appears to pop off the screen.
+    -- Layers are drawn back-to-front and sit behind the main frame.
+    local glowLayers = {
+        { Padding = 46, Transparency = 0.935, Corner = 30 },
+        { Padding = 30, Transparency = 0.88, Corner = 22 },
+        { Padding = 16, Transparency = 0.78, Corner = 15 },
+        { Padding = 7, Transparency = 0.64, Corner = 11 },
+    }
+    window._glowLayers = {}
+    for _, layer in ipairs(glowLayers) do
+        local glow = new("Frame", {
+            Name = "AccentGlow",
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(BASE_WIDTH + layer.Padding, BASE_HEIGHT + layer.Padding),
+            BackgroundColor3 = theme.Accent,
+            BackgroundTransparency = layer.Transparency,
+            BorderSizePixel = 0,
+            Active = false,
+            ZIndex = 1,
+        }, holder)
+        addCorner(glow, layer.Corner)
+        window:_Bind(glow, "BackgroundColor3", "Accent")
+        table.insert(window._glowLayers, glow)
+    end
+
     -- Optional background image, kept behind every other element.
     local backgroundImageHolder = new("Frame", {
         Name = "BackgroundImage",
         Size = UDim2.fromScale(1, 1),
-        BackgroundTransparency = 1,
+        BackgroundTransparency = 0,
         ClipsDescendants = true,
-        Visible = false,
+        Visible = true,
         ZIndex = 3,
     }, root)
     addCorner(backgroundImageHolder, 7)
@@ -2692,7 +2719,7 @@ local function buildWindow(window, options)
         AnchorPoint = Vector2.new(1, 0.5),
         Position = UDim2.new(1, 0, 0.5, 0),
         Size = UDim2.fromOffset(spinTrackWidth, spinTrackHeight),
-        BackgroundColor3 = theme.Button,
+        BackgroundColor3 = theme.Background,
         BorderSizePixel = 0,
         ZIndex = 11,
     }, spinRow)
@@ -2702,18 +2729,23 @@ local function buildWindow(window, options)
         AnchorPoint = Vector2.new(0, 0.5),
         Position = UDim2.new(0, 2, 0.5, 0),
         Size = UDim2.fromOffset(spinKnobSize, spinKnobSize),
-        BackgroundColor3 = theme.Text,
+        BackgroundColor3 = theme.Accent,
         BorderSizePixel = 0,
         ZIndex = 12,
     }, spinTrack)
     addCorner(spinKnob, spinKnobSize / 2)
-    window:_Bind(spinKnob, "BackgroundColor3", "Text")
+    window:_Bind(spinKnob, "BackgroundColor3", "Accent")
+    window:_Bind(
+        addStroke(spinKnob, theme.Background, 1.5, 0.2),
+        "Color",
+        "Background"
+    )
 
     local function refreshSpin(animate)
         local targetPosition = spinning
             and UDim2.new(0, spinTrackWidth - spinKnobSize - 2, 0.5, 0)
             or UDim2.new(0, 2, 0.5, 0)
-        local targetColor = spinning and window._theme.Accent or window._theme.Button
+        local targetColor = window._theme.Background
         if animate then
             TweenService:Create(spinKnob, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
                 Position = targetPosition,
@@ -3045,7 +3077,7 @@ local function buildWindow(window, options)
             Position = UDim2.fromOffset(toggleX, toggleY),
             BackgroundColor3 = options.ToggleButtonColor or rgb(0, 0, 0),
             BackgroundTransparency = clamp(
-                tonumber(options.ToggleButtonTransparency) or 0.2,
+                tonumber(options.ToggleButtonTransparency) or 0,
                 0,
                 1
             ),
@@ -3373,7 +3405,7 @@ function Tab:Section(name, column, icon)
     }, columnFrame)
     addCorner(sectionFrame, 4)
     self.Window:_Bind(sectionFrame, "BackgroundColor3", "Section")
-    self.Window:_Bind(addStroke(sectionFrame, self.Window._theme.Accent, 1, 0.18), "Color", "Accent")
+    self.Window:_Bind(addStroke(sectionFrame, self.Window._theme.Accent, 3.4, 0.18), "Color", "Accent")
     new("UIPadding", {
         PaddingTop = UDim.new(0, 5),
         PaddingBottom = UDim.new(0, 6),
@@ -3545,7 +3577,7 @@ function Section:Toggle(config, default, callback)
         AnchorPoint = Vector2.new(1, 0.5),
         Position = UDim2.new(1, 0, 0.5, 0),
         Size = UDim2.fromOffset(switchWidth, switchHeight),
-        BackgroundColor3 = self.Window._theme.Button,
+        BackgroundColor3 = self.Window._theme.Background,
         BorderSizePixel = 0,
         ZIndex = 10,
     }, row)
@@ -3560,12 +3592,17 @@ function Section:Toggle(config, default, callback)
         AnchorPoint = Vector2.new(0, 0.5),
         Position = UDim2.new(0, 2, 0.5, 0),
         Size = UDim2.fromOffset(knobSize, knobSize),
-        BackgroundColor3 = self.Window._theme.Text,
+        BackgroundColor3 = self.Window._theme.Accent,
         BorderSizePixel = 0,
         ZIndex = 11,
     }, track)
     addCorner(knob, knobSize / 2)
-    self.Window:_Bind(knob, "BackgroundColor3", "Text")
+    self.Window:_Bind(knob, "BackgroundColor3", "Accent")
+    self.Window:_Bind(
+        addStroke(knob, self.Window._theme.Background, 1.5, 0.2),
+        "Color",
+        "Background"
+    )
 
     local gear = nil
     local gearIcon = nil
@@ -3606,7 +3643,7 @@ function Section:Toggle(config, default, callback)
         local targetPosition = value
             and UDim2.new(0, switchWidth - knobSize - 2, 0.5, 0)
             or UDim2.new(0, 2, 0.5, 0)
-        local targetColor = value and self.Window._theme.Accent or self.Window._theme.Button
+        local targetColor = self.Window._theme.Background
         if animate then
             TweenService:Create(knob, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
                 Position = targetPosition,
@@ -3776,16 +3813,16 @@ function Section:Slider(config, default, callback)
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.new(0, 0, 0.5, 0),
         Size = UDim2.fromOffset(12, 12),
-        BackgroundColor3 = self.Window._theme.Text,
+        BackgroundColor3 = self.Window._theme.Accent,
         BorderSizePixel = 0,
         ZIndex = 12,
     }, track)
     addCorner(knob, 6)
-    self.Window:_Bind(knob, "BackgroundColor3", "Text")
+    self.Window:_Bind(knob, "BackgroundColor3", "Accent")
     local knobStroke = self.Window:_Bind(
-        addStroke(knob, self.Window._theme.Accent, 1.5, 0.1),
+        addStroke(knob, self.Window._theme.Background, 1.5, 0.2),
         "Color",
-        "Accent"
+        "Background"
     )
 
     local function formatValue(number)
@@ -4160,43 +4197,38 @@ function Section:Button(config, callback, extra)
     local text = tostring(config.Text or config.Name or "Button")
     local icon = config.Icon
     local callbackFn = config.Callback
+    local buttonHeight = tonumber(config.Height) or 28
     local button = new("TextButton", {
-        Size = UDim2.new(1, 0, 0, 26),
-        BackgroundColor3 = self.Window._theme.Button,
+        Size = UDim2.new(1, 0, 0, buttonHeight),
+        BackgroundColor3 = rgb(0, 0, 0),
         BorderSizePixel = 0,
         Text = "",
         AutoButtonColor = false,
         ZIndex = 9,
     }, self._frame)
-    addCorner(button, 5)
-    self.Window:_Bind(button, "BackgroundColor3", "Button")
-    local buttonStroke = self.Window:_Bind(
-        addStroke(button, self.Window._theme.Accent, 1, 0.3),
-        "Color",
-        "Accent"
-    )
+    addCorner(button, 6)
+    local buttonStroke = addStroke(button, rgb(255, 255, 255), 1, 0.78)
 
-    local textX = 0
     if icon then
         local buttonIcon = newIcon(icon, {
-            Position = UDim2.fromOffset(10, (26 - 14) / 2),
-            Size = UDim2.fromOffset(14, 14),
-            ImageColor3 = self.Window._theme.Icon,
+            Position = UDim2.fromOffset(10, (buttonHeight - 13) / 2),
+            Size = UDim2.fromOffset(13, 13),
+            ImageColor3 = self.Window._theme.Text,
+            ImageTransparency = 0.15,
             ZIndex = 11,
         }, button)
-        self.Window:_Bind(buttonIcon, "ImageColor3", "Icon")
-        textX = 28
+        self.Window:_Bind(buttonIcon, "ImageColor3", "Text")
     end
 
     local label = new("TextLabel", {
-        Position = UDim2.fromOffset(textX, 0),
-        Size = icon and UDim2.new(1, -(textX + 12), 1, 0) or UDim2.fromScale(1, 1),
+        Position = UDim2.fromOffset(0, 0),
+        Size = UDim2.fromScale(1, 1),
         BackgroundTransparency = 1,
         Text = text,
-        Font = Enum.Font.GothamBold,
-        TextSize = 10,
+        Font = Enum.Font.GothamMedium,
+        TextSize = 11,
         TextColor3 = self.Window._theme.Text,
-        TextXAlignment = icon and Enum.TextXAlignment.Left or Enum.TextXAlignment.Center,
+        TextXAlignment = Enum.TextXAlignment.Center,
         TextTruncate = Enum.TextTruncate.AtEnd,
         ZIndex = 10,
     }, button)
@@ -4206,23 +4238,23 @@ function Section:Button(config, callback, extra)
     self:_RegisterRow(button, text)
 
     self.Window:_Connect(button.Activated, function()
-        buttonStroke.Transparency = 0
+        buttonStroke.Transparency = 0.1
         if callbackFn then
             callbackFn()
         end
         task.delay(0.18, function()
-            if button.Parent and buttonStroke.Transparency == 0 then
-                buttonStroke.Transparency = 0.3
+            if button.Parent and buttonStroke.Transparency == 0.1 then
+                buttonStroke.Transparency = 0.78
             end
         end)
     end)
     self.Window:_Connect(button.MouseEnter, function()
-        button.BackgroundColor3 = self.Window._theme.ButtonHover
-        buttonStroke.Transparency = 0.1
+        button.BackgroundColor3 = rgb(16, 16, 16)
+        buttonStroke.Transparency = 0.45
     end)
     self.Window:_Connect(button.MouseLeave, function()
-        button.BackgroundColor3 = self.Window._theme.Button
-        buttonStroke.Transparency = 0.3
+        button.BackgroundColor3 = rgb(0, 0, 0)
+        buttonStroke.Transparency = 0.78
     end)
 
     local object = { Value = text }
