@@ -44,8 +44,8 @@ local HttpService = game:GetService("HttpService")
 
 local LocalPlayer = Players.LocalPlayer
 
-local BASE_WIDTH = 872
-local BASE_HEIGHT = 490
+local BASE_WIDTH = 882
+local BASE_HEIGHT = 595
 local HEADER_HEIGHT = 48
 local SEARCH_TOP = 54
 local SEARCH_HEIGHT = 28
@@ -2919,9 +2919,9 @@ local function buildWindow(window, options)
     local backgroundImageHolder = new("Frame", {
         Name = "BackgroundImage",
         Size = UDim2.fromScale(1, 1),
-        BackgroundTransparency = 1,
+        BackgroundTransparency = 0,
         ClipsDescendants = true,
-        Visible = false,
+        Visible = true,
         ZIndex = 3,
     }, root)
     addCorner(backgroundImageHolder, 7)
