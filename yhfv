@@ -1,6 +1,6 @@
 --[[
     Aquilas UI Library
-    Version: 1.5.0
+    Version: 1.7.0
     A custom, Fatality-inspired Roblox UI library.
 
     Default palette
@@ -40,11 +40,12 @@ local UserInputService = game:GetService("UserInputService")
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
 
 local LocalPlayer = Players.LocalPlayer
 
 local BASE_WIDTH = 872
-local BASE_HEIGHT = 592
+local BASE_HEIGHT = 490
 local HEADER_HEIGHT = 48
 local SEARCH_TOP = 54
 local SEARCH_HEIGHT = 28
@@ -54,6 +55,8 @@ local CONTENT_PADDING = 14
 local COLUMN_GAP = 10
 local PREVIEW_WIDTH = 200
 local PREVIEW_GAP = 12
+local CHAT_WIDTH = 200
+local CHAT_GAP = 12
 local MOBILE_SCALE = 0.70
 
 local function rgb(r, g, b)
@@ -1880,7 +1883,7 @@ for _, theme in pairs(Themes) do
 end
 
 local Aquilas = {
-    Version = "1.5.0",
+    Version = "1.7.0",
     Themes = Themes,
     ActiveTheme = "Aquilas",
     _windows = setmetatable({}, { __mode = "k" }),
@@ -2094,6 +2097,36 @@ function Window:IsPreviewVisible()
     return self._previewEnabled ~= false
 end
 
+-- Global chat API.
+function Window:SendChatMessage(text)
+    if self._chat then
+        self._chat:Send(text)
+    end
+    return self
+end
+
+function Window:ClearChat()
+    if self._chat then
+        self._chat:Clear()
+    end
+    return self
+end
+
+function Window:GetChat()
+    return self._chat
+end
+
+function Window:IsChatConnected()
+    return self._chat ~= nil and self._chat:IsConnected()
+end
+
+function Window:SetChatVisible(visible)
+    if self._chatPanel then
+        self._chatPanel.Visible = visible ~= false
+    end
+    return self
+end
+
 -- Custom branding. SetLogo accepts an asset id, rbxassetid://, or image url.
 function Window:SetLogo(image)
     local source = toImageSource(image)
@@ -2268,6 +2301,548 @@ function Window:Destroy()
     end
 end
 
+-- Custom global chat panel. Messages are relayed through a configurable HTTP
+-- endpoint (ntfy.sh by default) so users running the script in different
+-- servers can talk to each other. No external UI library is used.
+local function buildGlobalChat(window, parent, options)
+    local enabled = options.GlobalChat ~= false
+    window._chatEnabled = enabled
+    if not enabled then
+        return nil
+    end
+
+    local theme = window._theme
+    local panelHeight = BASE_HEIGHT - CONTENT_TOP - TABBAR_HEIGHT - 14
+    local panel = new("Frame", {
+        Name = "GlobalChat",
+        Position = UDim2.fromOffset(CONTENT_PADDING, 7),
+        Size = UDim2.fromOffset(CHAT_WIDTH, panelHeight),
+        BackgroundColor3 = theme.Section,
+        BorderSizePixel = 0,
+        ClipsDescendants = true,
+        ZIndex = 9,
+    }, parent)
+    addCorner(panel, 5)
+    window:_Bind(panel, "BackgroundColor3", "Section")
+    window:_Bind(addStroke(panel, theme.Accent, 1, 0.18), "Color", "Accent")
+    window._chatPanel = panel
+
+    local header = new("Frame", {
+        Position = UDim2.fromOffset(7, 6),
+        Size = UDim2.new(1, -14, 0, 18),
+        BackgroundTransparency = 1,
+        ZIndex = 10,
+    }, panel)
+    local headerIcon = newIcon("message-circle", {
+        Position = UDim2.fromOffset(0, 2),
+        Size = UDim2.fromOffset(13, 13),
+        ImageColor3 = theme.Icon,
+        ZIndex = 11,
+    }, header)
+    window:_Bind(headerIcon, "ImageColor3", "Icon")
+    local title = new("TextLabel", {
+        Position = UDim2.fromOffset(18, 0),
+        Size = UDim2.fromOffset(64, 18),
+        BackgroundTransparency = 1,
+        Text = "GLOBAL CHAT",
+        Font = Enum.Font.GothamBold,
+        TextSize = 9,
+        TextColor3 = theme.Text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ZIndex = 11,
+    }, header)
+    window:_Bind(title, "TextColor3", "Text")
+
+    local statusDot = new("Frame", {
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, 0, 0.5, 0),
+        Size = UDim2.fromOffset(6, 6),
+        BackgroundColor3 = theme.Accent,
+        BorderSizePixel = 0,
+        ZIndex = 11,
+    }, header)
+    addCorner(statusDot, 3)
+    window:_Bind(statusDot, "BackgroundColor3", "Accent")
+
+    local status = new("TextLabel", {
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -10, 0.5, 0),
+        Size = UDim2.fromOffset(92, 16),
+        BackgroundTransparency = 1,
+        Text = "LOCAL",
+        Font = Enum.Font.GothamBold,
+        TextSize = 8,
+        TextColor3 = theme.Accent,
+        TextXAlignment = Enum.TextXAlignment.Right,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 11,
+    }, header)
+    window:_Bind(status, "TextColor3", "Accent")
+
+    local messageArea = new("ScrollingFrame", {
+        Name = "Messages",
+        Position = UDim2.fromOffset(6, 28),
+        Size = UDim2.new(1, -12, 1, -(28 + 38)),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        CanvasSize = UDim2.fromOffset(0, 0),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        ScrollBarThickness = 2,
+        ScrollBarImageColor3 = theme.Accent,
+        ScrollBarImageTransparency = 0.35,
+        ClipsDescendants = true,
+        ZIndex = 10,
+    }, panel)
+    window:_Bind(messageArea, "ScrollBarImageColor3", "Accent")
+    new("UIListLayout", {
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        Padding = UDim.new(0, 6),
+    }, messageArea)
+
+    local inputHolder = new("Frame", {
+        Name = "Input",
+        Position = UDim2.new(0, 6, 1, -30),
+        Size = UDim2.new(1, -12, 0, 24),
+        BackgroundColor3 = rgb(18, 18, 18),
+        BorderSizePixel = 0,
+        ZIndex = 11,
+    }, panel)
+    addCorner(inputHolder, 6)
+    new("UIGradient", {
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, rgb(34, 34, 34)),
+            ColorSequenceKeypoint.new(1, rgb(10, 10, 10)),
+        }),
+        Rotation = 90,
+    }, inputHolder)
+    local inputStroke = window:_Bind(
+        addStroke(inputHolder, theme.Accent, 1, 0.12),
+        "Color",
+        "Accent"
+    )
+
+    local input = new("TextBox", {
+        Position = UDim2.fromOffset(8, 0),
+        Size = UDim2.new(1, -40, 1, 0),
+        BackgroundTransparency = 1,
+        Text = "",
+        PlaceholderText = "Send message",
+        PlaceholderColor3 = theme.Text,
+        Font = Enum.Font.Gotham,
+        TextSize = 10,
+        TextColor3 = theme.Text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ClearTextOnFocus = false,
+        ZIndex = 12,
+    }, inputHolder)
+    window:_Bind(input, "TextColor3", "Text")
+
+    local sendButton = new("TextButton", {
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -4, 0.5, 0),
+        Size = UDim2.fromOffset(24, 20),
+        BackgroundColor3 = theme.Accent,
+        BorderSizePixel = 0,
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = 12,
+    }, inputHolder)
+    addCorner(sendButton, 4)
+    window:_Bind(sendButton, "BackgroundColor3", "Accent")
+    local sendIcon = newIcon("send", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(12, 12),
+        ImageColor3 = rgb(255, 255, 255),
+        ZIndex = 13,
+    }, sendButton)
+
+    local rows = {}
+    local seen = {}
+    local activeUsers = {}
+    local maxRows = 60
+    local connected = false
+    local transportAvailable = false
+
+    local function trimRows()
+        while #rows > maxRows do
+            local oldest = table.remove(rows, 1)
+            if oldest then
+                oldest:Destroy()
+            end
+        end
+        for index, row in ipairs(rows) do
+            row.LayoutOrder = index
+        end
+    end
+
+    local function updateStatus()
+        local now = os.time()
+        local count = 0
+        for _, stamp in pairs(activeUsers) do
+            if now - stamp <= 600 then
+                count += 1
+            end
+        end
+        if count < 1 then
+            count = 1
+        end
+        if not transportAvailable then
+            status.Text = "LOCAL"
+        elseif connected then
+            status.Text = string.format("%d ACTIVE | CONNECTED", count)
+        else
+            status.Text = "CONNECTING"
+        end
+    end
+
+    local function addMessage(message)
+        local text = tostring(message.text or "")
+        text = string.gsub(text, "^%s+", "")
+        text = string.gsub(text, "%s+$", "")
+        if text == "" then
+            return
+        end
+        text = string.sub(text, 1, 240)
+
+        local userId = tonumber(message.userId) or 0
+        local username = tostring(message.user or message.display or "User")
+        local display = tostring(message.display or message.user or "User")
+        local id = tostring(message.id or (username .. "_" .. tostring(os.time()) .. "_" .. tostring(math.random(1, 1000000))))
+        if seen[id] then
+            return
+        end
+        seen[id] = true
+        activeUsers[userId] = os.time()
+
+        local row = new("Frame", {
+            Size = UDim2.new(1, -6, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            BackgroundTransparency = 1,
+            LayoutOrder = #rows + 1,
+            ZIndex = 10,
+        }, messageArea)
+        new("UIPadding", {
+            PaddingBottom = UDim.new(0, 2),
+        }, row)
+
+        local avatar = new("Frame", {
+            Position = UDim2.fromOffset(0, 1),
+            Size = UDim2.fromOffset(20, 20),
+            BackgroundColor3 = theme.Accent,
+            BorderSizePixel = 0,
+            ClipsDescendants = true,
+            ZIndex = 11,
+        }, row)
+        addCorner(avatar, 10)
+        window:_Bind(avatar, "BackgroundColor3", "Accent")
+        local initial = new("TextLabel", {
+            Size = UDim2.fromScale(1, 1),
+            BackgroundTransparency = 1,
+            Text = string.sub(display, 1, 1):upper(),
+            Font = Enum.Font.GothamBold,
+            TextSize = 10,
+            TextColor3 = rgb(255, 255, 255),
+            ZIndex = 12,
+        }, avatar)
+        local avatarImage = new("ImageLabel", {
+            Size = UDim2.fromScale(1, 1),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Image = "",
+            ZIndex = 13,
+        }, avatar)
+
+        if userId > 0 then
+            task.spawn(function()
+                local ok, image = pcall(function()
+                    return Players:GetUserThumbnailAsync(
+                        userId,
+                        Enum.ThumbnailType.HeadShot,
+                        Enum.ThumbnailSize.Size48x48
+                    )
+                end)
+                if ok and image and avatarImage.Parent then
+                    avatarImage.Image = image
+                    initial.Visible = false
+                end
+            end)
+        end
+
+        local nameText = display
+        if username ~= "" and string.lower(username) ~= string.lower(display) then
+            nameText = display .. " (@" .. username .. ")"
+        elseif username ~= "" then
+            nameText = "@" .. username
+        end
+
+        local name = new("TextLabel", {
+            Position = UDim2.fromOffset(26, 0),
+            Size = UDim2.new(1, -26, 0, 12),
+            BackgroundTransparency = 1,
+            Text = nameText,
+            Font = Enum.Font.GothamBold,
+            TextSize = 9,
+            TextColor3 = theme.Text,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            ZIndex = 11,
+        }, row)
+        window:_Bind(name, "TextColor3", "Text")
+
+        local bodyLabel = new("TextLabel", {
+            Position = UDim2.fromOffset(26, 12),
+            Size = UDim2.new(1, -28, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            BackgroundTransparency = 1,
+            Text = text,
+            Font = Enum.Font.Gotham,
+            TextSize = 10,
+            TextColor3 = theme.Text,
+            TextWrapped = true,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextYAlignment = Enum.TextYAlignment.Top,
+            ZIndex = 11,
+        }, row)
+        window:_Bind(bodyLabel, "TextColor3", "Text")
+
+        table.insert(rows, row)
+        trimRows()
+        updateStatus()
+        task.defer(function()
+            if messageArea.Parent then
+                messageArea.CanvasPosition = Vector2.new(0, math.max(0, messageArea.AbsoluteCanvasSize.Y))
+            end
+        end)
+    end
+
+    local function clearMessages()
+        for _, row in ipairs(rows) do
+            row:Destroy()
+        end
+        table.clear(rows)
+    end
+
+    local function detectRequester()
+        if type(request) == "function" then
+            return request
+        end
+        if type(http_request) == "function" then
+            return http_request
+        end
+        if type(game.HttpPost) == "function" or type(game.HttpGet) == "function" then
+            return function(spec)
+                if spec.Method == "POST" and type(game.HttpPost) == "function" then
+                    return { Body = game:HttpPost(spec.Url, spec.Body) }
+                end
+                return { Body = game:HttpGet(spec.Url) }
+            end
+        end
+        if syn and type(syn.request) == "function" then
+            return function(spec) return syn.request(spec) end
+        end
+        if fluxus and type(fluxus.request) == "function" then
+            return function(spec) return fluxus.request(spec) end
+        end
+        if krnl and type(krnl.request) == "function" then
+            return function(spec) return krnl.request(spec) end
+        end
+        if type(HttpService.RequestAsync) == "function" then
+            return function(spec) return HttpService:RequestAsync(spec) end
+        end
+        return nil
+    end
+
+    local requester = detectRequester()
+    local endpoint = tostring(options.ChatEndpoint or "https://ntfy.sh")
+    endpoint = string.gsub(endpoint, "/+$", "")
+    local placeId = tostring(game.PlaceId or 0)
+    local topic = tostring(options.ChatTopic or ("aquilas_global_" .. placeId))
+    topic = string.gsub(topic, "[^%w_-]", "_")
+    local topicUrl = endpoint .. "/" .. topic
+
+    local function responseBody(result)
+        if type(result) == "string" then
+            return result
+        end
+        if type(result) == "table" then
+            return result.Body or result.body
+        end
+        return nil
+    end
+
+    local function httpGet(url)
+        if requester then
+            local ok, result = pcall(requester, { Url = url, Method = "GET" })
+            local body = ok and responseBody(result)
+            if body then
+                return body
+            end
+        end
+        if type(game.HttpGet) == "function" then
+            local ok, body = pcall(function() return game:HttpGet(url) end)
+            if ok then
+                return body
+            end
+        end
+        return nil
+    end
+
+    local function httpPost(url, body)
+        if not requester then
+            return nil
+        end
+        local ok, result = pcall(requester, {
+            Url = url,
+            Method = "POST",
+            Headers = { ["Content-Type"] = "text/plain" },
+            Body = body,
+        })
+        if not ok then
+            return nil
+        end
+        return responseBody(result) or result
+    end
+
+    local function sendMessage()
+        local text = tostring(input.Text or "")
+        text = string.gsub(text, "^%s+", "")
+        text = string.gsub(text, "%s+$", "")
+        if text == "" then
+            return
+        end
+        input.Text = ""
+        inputStroke.Transparency = 0
+        task.delay(0.15, function()
+            if inputHolder.Parent then
+                inputStroke.Transparency = 0.12
+            end
+        end)
+
+        local user = LocalPlayer and (LocalPlayer.Name or "User") or "User"
+        local display = LocalPlayer and (LocalPlayer.DisplayName or user) or "User"
+        local userId = LocalPlayer and LocalPlayer.UserId or 0
+        local payload = {
+            id = user .. "_" .. tostring(os.time()) .. "_" .. tostring(math.random(1, 1000000)),
+            user = user,
+            display = display,
+            userId = userId,
+            text = text,
+            time = os.time(),
+        }
+
+        if requester then
+            local ok, encoded = pcall(function()
+                return HttpService:JSONEncode(payload)
+            end)
+            if ok and encoded then
+                local response = httpPost(topicUrl, encoded)
+                if response then
+                    connected = true
+                    local okId, data = pcall(function()
+                        return HttpService:JSONDecode(response)
+                    end)
+                    if okId and type(data) == "table" and data.id then
+                        payload.id = tostring(data.id)
+                    end
+                end
+            end
+        end
+
+        addMessage(payload)
+    end
+
+    local function startPolling()
+        if not requester and type(game.HttpGet) ~= "function" then
+            updateStatus()
+            return
+        end
+        transportAvailable = true
+        updateStatus()
+        task.spawn(function()
+            local since = os.time() - 90
+            while not window._destroyed do
+                local body = httpGet(topicUrl .. "/json?poll=1&since=" .. tostring(since))
+                if body and body ~= "" then
+                    connected = true
+                    for line in string.gmatch(body, "[^\r\n]+") do
+                        local ok, data = pcall(function()
+                            return HttpService:JSONDecode(line)
+                        end)
+                        if ok and type(data) == "table" and data.event == "message" then
+                            local id = tostring(data.id or "")
+                            local stamp = tonumber(data.time) or 0
+                            if stamp > since then
+                                since = stamp
+                            end
+                            if id ~= "" and not seen[id] then
+                                local decoded = nil
+                                local okPayload, payload = pcall(function()
+                                    return HttpService:JSONDecode(tostring(data.message or ""))
+                                end)
+                                if okPayload and type(payload) == "table" then
+                                    decoded = payload
+                                end
+                                local message = decoded or {
+                                    user = "User",
+                                    display = "User",
+                                    userId = 0,
+                                    text = tostring(data.message or ""),
+                                }
+                                message.id = id
+                                message.time = stamp
+                                addMessage(message)
+                            end
+                        end
+                    end
+                end
+                updateStatus()
+                task.wait(2.5)
+            end
+        end)
+    end
+
+    window:_Connect(sendButton.Activated, sendMessage)
+    window:_Connect(input.FocusLost, function(enterPressed)
+        if enterPressed then
+            sendMessage()
+        end
+    end)
+    window:_Connect(inputHolder.MouseEnter, function()
+        inputStroke.Transparency = 0
+    end)
+    window:_Connect(inputHolder.MouseLeave, function()
+        inputStroke.Transparency = 0.12
+    end)
+    window:_Connect(sendButton.MouseEnter, function()
+        sendIcon.ImageTransparency = 0
+    end)
+    window:_Connect(sendButton.MouseLeave, function()
+        sendIcon.ImageTransparency = 0.1
+    end)
+
+    local chat = {
+        Panel = panel,
+        Input = input,
+        Send = function(_, text)
+            input.Text = tostring(text or "")
+            sendMessage()
+        end,
+        Clear = clearMessages,
+        IsConnected = function()
+            return connected
+        end,
+        GetMessages = function()
+            return rows
+        end,
+    }
+    window._chat = chat
+    startPolling()
+    updateStatus()
+    return chat
+end
+
 local function buildWindow(window, options)
     local theme = window._theme
 
@@ -2344,9 +2919,9 @@ local function buildWindow(window, options)
     local backgroundImageHolder = new("Frame", {
         Name = "BackgroundImage",
         Size = UDim2.fromScale(1, 1),
-        BackgroundTransparency = 0,
+        BackgroundTransparency = 1,
         ClipsDescendants = true,
-        Visible = true,
+        Visible = false,
         ZIndex = 3,
     }, root)
     addCorner(backgroundImageHolder, 7)
@@ -2537,7 +3112,7 @@ local function buildWindow(window, options)
     window:_Bind(divider, "BackgroundColor3", "Divider")
 
     local searchFrame = new("Frame", {
-        Name = "Search For Avaliable Features",
+        Name = "Search",
         Position = UDim2.fromOffset(14, SEARCH_TOP),
         Size = UDim2.new(1, -28, 0, SEARCH_HEIGHT),
         BackgroundColor3 = theme.Surface,
@@ -2621,6 +3196,11 @@ local function buildWindow(window, options)
         ZIndex = 5,
     }, root)
     window._body = body
+
+    ----------------------------------------------------------------------------
+    -- Custom global chat (left side of the window)
+    ----------------------------------------------------------------------------
+    buildGlobalChat(window, body, options)
 
     ----------------------------------------------------------------------------
     -- Custom character preview (right side of the window)
@@ -3274,7 +3854,7 @@ function Window:AddTab(name, icon)
         ImageColor3 = self._theme.Text,
         ZIndex = 14,
     }, button)
-    self:_Bind(iconImage, "ImageColor3", "Text")
+    self:_Bind(iconImage, "ImageColor3", "Icon")
 
     local nameLabel = new("TextLabel", {
         AnchorPoint = Vector2.new(0.5, 0),
@@ -3330,14 +3910,15 @@ function Window:AddTab(name, icon)
     }, self._body)
     tab._content = content
 
-    local contentWidth = BASE_WIDTH - (CONTENT_PADDING * 2) - PREVIEW_WIDTH - PREVIEW_GAP
+    local chatOffset = self._chatEnabled and (CHAT_WIDTH + CHAT_GAP) or 0
+    local contentWidth = BASE_WIDTH - (CONTENT_PADDING * 2) - chatOffset - PREVIEW_WIDTH - PREVIEW_GAP
     local columnWidth = (contentWidth - (COLUMN_GAP * 2)) / 3
     local columnHeight = BASE_HEIGHT - CONTENT_TOP - TABBAR_HEIGHT - 14
     for index = 1, 3 do
         local column = new("ScrollingFrame", {
             Name = "Column" .. index,
             Position = UDim2.fromOffset(
-                CONTENT_PADDING + ((index - 1) * (columnWidth + COLUMN_GAP)),
+                CONTENT_PADDING + chatOffset + ((index - 1) * (columnWidth + COLUMN_GAP)),
                 7
             ),
             Size = UDim2.fromOffset(columnWidth, columnHeight),
@@ -3432,10 +4013,10 @@ function Tab:Section(name, column, icon)
         local headerIcon = newIcon(icon, {
             Position = UDim2.fromOffset(0, 2),
             Size = UDim2.fromOffset(15, 15),
-            ImageColor3 = self.Window._theme.Text,
+            ImageColor3 = self.Window._theme.Icon,
             ZIndex = 10,
         }, headerRow)
-        self.Window:_Bind(headerIcon, "ImageColor3", "Text")
+        self.Window:_Bind(headerIcon, "ImageColor3", "Icon")
     end
 
     local header = new("TextLabel", {
@@ -3961,16 +4542,22 @@ function Section:Dropdown(config, default, callback)
         AnchorPoint = Vector2.new(1, 0.5),
         Position = UDim2.new(1, 0, 0.5, 0),
         Size = UDim2.fromOffset(96, 22),
-        BackgroundColor3 = self.Window._theme.Button,
+        BackgroundColor3 = rgb(18, 18, 18),
         BorderSizePixel = 0,
         Text = "",
         AutoButtonColor = false,
         ZIndex = 10,
     }, row)
-    addCorner(button, 4)
-    self.Window:_Bind(button, "BackgroundColor3", "Button")
+    addCorner(button, 6)
+    new("UIGradient", {
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, rgb(34, 34, 34)),
+            ColorSequenceKeypoint.new(1, rgb(10, 10, 10)),
+        }),
+        Rotation = 90,
+    }, button)
     local buttonStroke = self.Window:_Bind(
-        addStroke(button, self.Window._theme.Accent, 1, 0.3),
+        addStroke(button, self.Window._theme.Accent, 1.5, 0.12),
         "Color",
         "Accent"
     )
@@ -3980,8 +4567,8 @@ function Section:Dropdown(config, default, callback)
         Size = UDim2.new(1, -28, 1, 0),
         BackgroundTransparency = 1,
         Text = options[1].Text,
-        Font = Enum.Font.Gotham,
-        TextSize = 10,
+        Font = Enum.Font.GothamMedium,
+        TextSize = 11,
         TextColor3 = self.Window._theme.Text,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd,
@@ -3992,7 +4579,7 @@ function Section:Dropdown(config, default, callback)
     local arrow = newIcon("chevron-down", {
         AnchorPoint = Vector2.new(1, 0.5),
         Position = UDim2.new(1, -6, 0.5, 0),
-        Size = UDim2.fromOffset(12, 12),
+        Size = UDim2.fromOffset(13, 13),
         ImageColor3 = self.Window._theme.Icon,
         ZIndex = 11,
     }, button)
@@ -4159,14 +4746,12 @@ function Section:Dropdown(config, default, callback)
         self.Window._dropdown = { menu = menu, connection = closeConnection }
     end)
     self.Window:_Connect(button.MouseEnter, function()
-        if not self.Window._dropdown then
-            button.BackgroundColor3 = self.Window._theme.ButtonHover
-        end
-        buttonStroke.Transparency = 0.05
+        button.BackgroundColor3 = rgb(30, 30, 30)
+        buttonStroke.Transparency = 0
     end)
     self.Window:_Connect(button.MouseLeave, function()
-        button.BackgroundColor3 = self.Window._theme.Button
-        buttonStroke.Transparency = 0.25
+        button.BackgroundColor3 = rgb(18, 18, 18)
+        buttonStroke.Transparency = 0.12
     end)
 
     function object:Set(value, fireCallback)
@@ -4217,17 +4802,21 @@ function Section:Button(config, callback, extra)
         }),
         Rotation = 90,
     }, button)
-    local buttonStroke = addStroke(button, rgb(95, 95, 95), 1.5, 0.05)
+    local buttonStroke = self.Window:_Bind(
+        addStroke(button, self.Window._theme.Accent, 1.5, 0.1),
+        "Color",
+        "Accent"
+    )
 
     if icon then
         local buttonIcon = newIcon(icon, {
             Position = UDim2.fromOffset(11, (buttonHeight - 15) / 2),
             Size = UDim2.fromOffset(15, 15),
-            ImageColor3 = self.Window._theme.Text,
+            ImageColor3 = self.Window._theme.Icon,
             ImageTransparency = 0,
             ZIndex = 11,
         }, button)
-        self.Window:_Bind(buttonIcon, "ImageColor3", "Text")
+        self.Window:_Bind(buttonIcon, "ImageColor3", "Icon")
     end
 
     local label = new("TextLabel", {
@@ -4248,27 +4837,23 @@ function Section:Button(config, callback, extra)
     self:_RegisterRow(button, text)
 
     self.Window:_Connect(button.Activated, function()
-        buttonStroke.Color = self.Window._theme.Accent
         buttonStroke.Transparency = 0
         if callbackFn then
             callbackFn()
         end
         task.delay(0.18, function()
             if button.Parent and buttonStroke.Transparency == 0 then
-                buttonStroke.Color = rgb(95, 95, 95)
-                buttonStroke.Transparency = 0.05
+                buttonStroke.Transparency = 0.1
             end
         end)
     end)
     self.Window:_Connect(button.MouseEnter, function()
         button.BackgroundColor3 = rgb(30, 30, 30)
-        buttonStroke.Color = self.Window._theme.Accent
-        buttonStroke.Transparency = 0.25
+        buttonStroke.Transparency = 0
     end)
     self.Window:_Connect(button.MouseLeave, function()
         button.BackgroundColor3 = rgb(18, 18, 18)
-        buttonStroke.Color = rgb(95, 95, 95)
-        buttonStroke.Transparency = 0.05
+        buttonStroke.Transparency = 0.1
     end)
 
     local object = { Value = text }
@@ -4633,7 +5218,7 @@ function Aquilas:CreateWindow(options)
         _dropdown = nil,
         _title = options.Title or "AQUILAS",
         _titleToken = 0,
-        _titleAnimation = options.TitleAnimation ~= false,
+        _titleAnimation = options.TitleAnimation == true,
         _titleHold = tonumber(options.TitleHold) or 2.4,
         _titleStep = tonumber(options.TitleStep) or 0.055,
     }, Window)
