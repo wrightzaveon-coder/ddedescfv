@@ -44,8 +44,8 @@ local HttpService = game:GetService("HttpService")
 
 local LocalPlayer = Players.LocalPlayer
 
-local BASE_WIDTH = 872
-local BASE_HEIGHT = 490
+local BASE_WIDTH = 890
+local BASE_HEIGHT = 560
 local HEADER_HEIGHT = 48
 local SEARCH_TOP = 54
 local SEARCH_HEIGHT = 28
